@@ -529,7 +529,6 @@ select.field-input {
   justify-content: center;
   border-radius: 50%;
   background: conic-gradient(var(--ring) var(--score), rgb(255 255 255 / .1) 0);
-  transition: --score 900ms var(--ease-out);
 }
 .score-ring::before { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: rgb(var(--surface-1)); }
 .score-ring > * { position: relative; }
@@ -538,7 +537,6 @@ select.field-input {
 .score-ring-large { width: 116px; height: 116px; }
 .score-ring-large::before { inset: 10px; }
 .score-ring-large strong { font-size: 2.1rem; }
-@property --score { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
 
 /* ---------- Tablas ---------- */
 .table-wrap { overflow-x: auto; border: 1px solid var(--glass-border); border-radius: var(--r-md); }
