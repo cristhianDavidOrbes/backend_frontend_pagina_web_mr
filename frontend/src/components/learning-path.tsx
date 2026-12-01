@@ -50,11 +50,12 @@ export function LearningPath({
   return (
     <div className="path" ref={ref}>
       <svg aria-hidden="true" className="path-line" preserveAspectRatio="none" viewBox="0 0 200 1000">
-        <path className="path-line-bg" d="M100 100 C 100 200, 160 200, 160 300 S 100 400, 100 500 S 40 600, 40 700 S 100 800, 100 900" />
+        <path className="path-line-bg" d="M100 100 C 100 200, 160 200, 160 300 S 100 400, 100 500 S 40 600, 40 700 S 100 800, 100 900" vectorEffect="non-scaling-stroke" />
         <motion.path
           className="path-line-fg"
           d="M100 100 C 100 200, 160 200, 160 300 S 100 400, 100 500 S 40 600, 40 700 S 100 800, 100 900"
           style={{ pathLength: reduce ? 1 : trazo }}
+          vectorEffect="non-scaling-stroke"
         />
       </svg>
 
