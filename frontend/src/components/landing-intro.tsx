@@ -44,6 +44,8 @@ export function LandingIntro({ children }: { children: ReactNode }) {
   const revealTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const userPaused = useRef(false);
   const lastSent = useRef(-1);
+  const renderSequence = useRef(0);
+  const pendingRender = useRef<number | null>(null);
   const timeline = useRef(0);
   const lastTick = useRef<number | null>(null);
   const audioSeek = useRef(false);
@@ -109,6 +111,7 @@ export function LandingIntro({ children }: { children: ReactNode }) {
   }, [completeReveal]);
   const finish = useCallback((seen = true) => {
     clearWaiting(); video.current?.pause();
+    pendingRender.current = null;
     clearTimeout(revealTimeout.current); revealTimeout.current = undefined;
     revealPlaybackStarted.current = false;
     revealDone.current = true; setRevealed(true); setOpening(false);
@@ -148,7 +151,7 @@ export function LandingIntro({ children }: { children: ReactNode }) {
     function sceneReady() {
       if (ready.current) return;
       ready.current = true; setLive(true); clearWaiting();
-      send({ type: "algolab:render", time: 0, target: measureTarget() });
+      measureTarget();
       if (mediaReady.current) startWhenReady();
     }
     function message(event: MessageEvent) {
@@ -159,8 +162,9 @@ export function LandingIntro({ children }: { children: ReactNode }) {
       if (event.data?.type === "algolab:error") {
         ready.current = false; setLive(false); finish(false);
       }
-      if (event.data?.type === "algolab:frame" && active) {
-        anchors.current = event.data.anchors as LandingAnchors;
+      if (event.data?.type === "algolab:frame" && active && event.data.id === pendingRender.current) {
+        pendingRender.current = null;
+        if (event.data.anchors) anchors.current = event.data.anchors as LandingAnchors;
       }
     }
     window.addEventListener("message", message);
@@ -260,9 +264,14 @@ export function LandingIntro({ children }: { children: ReactNode }) {
         assembly.current ??= createLandingAssembly(content.current, pieces.current);
         assembly.current.update(time, anchors.current);
       }
-      if (ready.current && (Math.abs(time - lastSent.current) >= 1 / 30 || lastSent.current < 0)) {
-        lastSent.current = time;
-        send({ type: "algolab:render", time, target: target() });
+      // Let the 20 s clock and controls run even when the GPU is slow. Never
+      // enqueue another frame until the iframe confirms the last one.
+      const frameSlot = Math.floor(time * 30 + .04);
+      if (ready.current && pendingRender.current === null && frameSlot !== lastSent.current) {
+        lastSent.current = frameSlot;
+        const id = ++renderSequence.current;
+        pendingRender.current = id;
+        send({ type: "algolab:render", id, time, target: target() });
       }
       frame = requestAnimationFrame(update);
     }

@@ -74,7 +74,8 @@ export default function IniciarSesionPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ correo: correoNormalizado, contrasena }),
-        signal: AbortSignal.timeout(90_000),
+        // Deja margen para que el proxy devuelva su error de acceso en español.
+        signal: AbortSignal.timeout(25_000),
       });
       const datos = (await respuesta.json()) as RespuestaLogin;
       if (!respuesta.ok || !datos.exitoso || !datos.token || !datos.usuario) {

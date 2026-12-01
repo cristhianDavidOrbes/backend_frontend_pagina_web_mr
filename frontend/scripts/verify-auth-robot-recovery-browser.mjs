@@ -87,13 +87,25 @@ try {
   const gecko = await setup("gecko-compositing-compatibility", {
     userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0",
   });
-  const fallback = gecko.page.locator(`${stageSelector}.robot-stage-fallback[data-renderer-reason="compositor"]`);
-  await fallback.locator(".robot-poster.is-visible svg").waitFor({ state: "visible", timeout: 30000 });
+  const rendered = gecko.page.locator(`${stageSelector}.robot-stage-ready canvas[data-robot-presentation="2d"]`);
+  await rendered.waitFor({ state: "visible", timeout: 45000 });
   await gecko.page.locator("#correo").fill("gecko-only@example.invalid");
   check(await gecko.page.locator("#correo").inputValue() === "gecko-only@example.invalid", "The compatible mascot does not obstruct the login form");
   await navigateAuth(gecko, "/registrarse");
-  await fallback.locator(".robot-poster.is-visible svg").waitFor({ state: "visible", timeout: 10000 });
-  check(gecko.modelRequests === 0 && await gecko.page.locator(`${stageSelector} canvas`).count() === 0, "Firefox/Zen selection keeps the SVG on login and registration without creating a WebGL canvas");
+  await rendered.waitFor({ state: "visible", timeout: 10000 });
+  check(gecko.modelRequests === 1 && await rendered.evaluate(canvas => {
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 12;
+    const context = probe.getContext("2d");
+    context.drawImage(canvas, 0, 0, 12, 12);
+    const pixels = context.getImageData(0, 0, 12, 12).data;
+    let colored = 0, transparent = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] < 16) transparent++;
+      if (pixels[i + 3] >= 96 && pixels[i + 2] > 60 && pixels[i + 2] > pixels[i] + 12) colored++;
+    }
+    return colored >= 3 && transparent >= 3;
+  }), "Firefox/Zen selection paints the actual GLB model on a transparent compatible surface");
   check(gecko.documents === 1, "Firefox/Zen selection preserves client-side navigation between auth pages");
   await gecko.context.close();
 

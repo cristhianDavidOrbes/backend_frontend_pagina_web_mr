@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
@@ -18,7 +19,7 @@ import { Box3, Color, Group, Mesh, MeshStandardMaterial, Vector3, type BufferGeo
 import { INITIAL_ROBOT_RENDERER, ROBOT_RENDERER_RETRY_DELAYS, robotRendererReducer } from "@/lib/robot-renderer-recovery";
 import type { CompanionPose } from "@/lib/auth-robot-motion";
 import { robotGpuBudget } from "@/lib/robot-gpu-budget";
-import { needsCanvasCompositingFallback } from "@/lib/webgl-compositing";
+import { isVisibleRobotFrame, uses2dRobotPresentation } from "@/lib/webgl-compositing";
 
 /**
  * Robot de AlgoLab (modelo GLB exportado desde Unity) con reacciones.
@@ -267,6 +268,69 @@ function RendererContextGuard({ onLost }: { onLost: () => void }) {
     // R3F libera el contexto después del desmontaje: ese evento ya no nos pertenece.
     return () => canvas.removeEventListener("webglcontextlost", lost);
   }, [gl, onLost]);
+  return null;
+}
+
+const PROBE_SIZE = 16;
+const noop = () => {};
+
+/** Gecko can render WebGL but compose its transparent DOM canvas as black. */
+function CompositeRobotFrame({ surface, onPresented, onLost }: {
+  surface: RefObject<HTMLCanvasElement | null>;
+  onPresented: () => void;
+  onLost: () => void;
+}) {
+  const probeRef = useRef<CanvasRenderingContext2D | null>(null);
+  const shown = useRef(false);
+  const misses = useRef(0);
+  const lastFrame = useRef(-Infinity);
+
+  useFrame((state) => {
+    const canvas = surface.current;
+    const source = state.gl.domElement;
+    if (!canvas || !source.width || !source.height) return;
+    const now = performance.now();
+    // Keep GPU readbacks bounded; reduced-motion/demand frames must never be skipped.
+    if (shown.current && state.frameloop === "always" && now - lastFrame.current < 31) return;
+    lastFrame.current = now;
+
+    try {
+      const display = canvas.getContext("2d", { alpha: true, willReadFrequently: true });
+      if (!probeRef.current) {
+        const probe = document.createElement("canvas");
+        probe.width = probe.height = PROBE_SIZE;
+        probeRef.current = probe.getContext("2d", { alpha: true, willReadFrequently: true });
+      }
+      const probe = probeRef.current;
+      if (!display || !probe || state.gl.getContext().isContextLost()) {
+        onLost();
+        return;
+      }
+      // A priority-one callback runs after the animation and shadow passes and
+      // replaces Fiber's default render, so the model is drawn exactly once.
+      state.gl.render(state.scene, state.camera);
+      probe.globalCompositeOperation = "copy";
+      probe.drawImage(source, 0, 0, PROBE_SIZE, PROBE_SIZE);
+      if (!isVisibleRobotFrame(probe.getImageData(0, 0, PROBE_SIZE, PROBE_SIZE).data)) {
+        // Leave the poster or last good frame in place, never a black square.
+        if (++misses.current >= 8) onLost();
+        else if (state.frameloop === "demand") state.invalidate();
+        return;
+      }
+      misses.current = 0;
+      if (canvas.width !== source.width) canvas.setAttribute("width", String(source.width));
+      if (canvas.height !== source.height) canvas.setAttribute("height", String(source.height));
+      display.globalCompositeOperation = "copy";
+      display.drawImage(source, 0, 0);
+      if (!shown.current) {
+        shown.current = true;
+        onPresented();
+      }
+    } catch {
+      onLost();
+    }
+  }, 1);
+
   return null;
 }
 
@@ -996,7 +1060,9 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
   const [reduceMotion, setReduceMotion] = useState(false);
   const [documentVisible, setDocumentVisible] = useState(true);
   const [online, setOnline] = useState(true);
+  const [copyFrames, setCopyFrames] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
+  const presentation = useRef<HTMLCanvasElement>(null);
   const retryPending = useRef(false);
   const previousRecoveryKey = useRef(recoveryKey);
   const reportTurn = useCallback<TurnReporter>((phase, yaw) => {
@@ -1026,10 +1092,9 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
     media.addEventListener("change", update);
     document.addEventListener("visibilitychange", updateVisibility);
 
-    const initialReason = needsCanvasCompositingFallback(navigator.userAgent)
-      ? "compositor"
-      : savesData() ? "save-data" : supportsWebGL2() ? null : "unsupported";
+    const initialReason = savesData() ? "save-data" : supportsWebGL2() ? null : "unsupported";
     const id = window.setTimeout(() => {
+      setCopyFrames(uses2dRobotPresentation(navigator.userAgent));
       dispatch({ type: "initialize", reason: initialReason });
       setOnline(navigator.onLine);
     }, 0);
@@ -1052,7 +1117,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
   }, [attempt, mode]);
 
   const retry3D = useCallback((resetBudget: boolean) => {
-    if (mode !== "fallback" || reason === "compositor" || retryPending.current || document.hidden || !visible || !navigator.onLine || savesData()) return false;
+    if (mode !== "fallback" || retryPending.current || document.hidden || !visible || !navigator.onLine || savesData()) return false;
     // Un GLB fallido queda cacheado por Suspense. Se limpia antes del sondeo,
     // aunque en ese momento tampoco esté disponible WebGL2.
     if (reason === "model") useGLTF.clear(MODEL_URL);
@@ -1067,7 +1132,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
   }, [attempt, mode, reason, visible]);
 
   useEffect(() => {
-    if (mode !== "fallback" || reason === "save-data" || reason === "unsupported" || reason === "compositor" || !visible || !documentVisible || !online) return;
+    if (mode !== "fallback" || reason === "save-data" || reason === "unsupported" || !visible || !documentVisible || !online) return;
     const delay = ROBOT_RENDERER_RETRY_DELAYS[failures - 1];
     if (delay === undefined) return;
     const timer = window.setTimeout(() => retry3D(false), delay);
@@ -1119,6 +1184,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
     (mode === "ready"
       ? canRotate ? "Robot de AlgoLab en tres dimensiones. Puedes arrastrar para girarlo." : "Robot de AlgoLab en tres dimensiones."
       : "Robot de AlgoLab");
+  const transition = reduceMotion ? "none" : frozen ? "opacity 100ms ease" : "opacity 420ms ease";
 
   return (
     <div
@@ -1140,7 +1206,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
               camera={{ fov: 34, position: [0, 0.6, 7] }}
               dpr={gpuBudget.dpr}
               frameloop={!visible || !documentVisible ? "never" : reduceMotion || frozen ? "demand" : "always"}
-              gl={{ alpha: true, antialias: gpuBudget.antialias, powerPreference: "default", failIfMajorPerformanceCaveat: false }}
+              gl={{ alpha: true, antialias: gpuBudget.antialias, powerPreference: "default", failIfMajorPerformanceCaveat: false, preserveDrawingBuffer: copyFrames }}
               onCreated={({ gl }) => {
                 gl.setClearColor(0x000000, 0);
               }}
@@ -1149,8 +1215,8 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
                 inset: 0,
                 width: "100%",
                 height: "100%",
-                opacity: mode === "ready" ? 1 : 0,
-                transition: reduceMotion ? "none" : frozen ? "opacity 100ms ease" : "opacity 420ms ease",
+                opacity: !copyFrames && mode === "ready" ? 1 : 0,
+                transition,
                 touchAction: canRotate ? "pan-y" : "auto",
               }}
             >
@@ -1159,7 +1225,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
                 <StageContent
                   draggable={canRotate}
                   facing={facing}
-                  onReady={showModel}
+                  onReady={copyFrames ? noop : showModel}
                   onTurn={reportTurn}
                   pose={pose}
                   presence={presence}
@@ -1167,8 +1233,17 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
                   signal={activeSignal}
                   shadowResolution={gpuBudget.shadowResolution}
                 />
+                {copyFrames ? <CompositeRobotFrame surface={presentation} onPresented={showModel} onLost={showContextFallback} /> : null}
               </Suspense>
             </Canvas>
+            {copyFrames ? (
+              <canvas
+                aria-hidden="true"
+                data-robot-presentation="2d"
+                ref={presentation}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: mode === "ready" ? 1 : 0, transition, pointerEvents: "none" }}
+              />
+            ) : null}
           </Suspense>
         </WebGLErrorBoundary>
       ) : null}

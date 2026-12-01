@@ -8,6 +8,7 @@ const primary='https://railway.example.test', backup='https://render.example.tes
 const source=await readFile(new URL('../src/lib/backend.ts',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 let calls=[], handler;
+const deadlines=[];
 const exports={};
 vm.runInNewContext(compiled,{
   exports,module:{exports},require(name){
@@ -15,7 +16,11 @@ vm.runInNewContext(compiled,{
     if(name==='node:crypto')return {createHash};
     if(name==='next/server')return {NextResponse:{json:(data,init)=>Response.json(data,init)}};
     throw Error('Unexpected import '+name);
-  },Request,Response,Headers,URL,FormData,File,Blob,AbortSignal,
+  },Request,Response,Headers,URL,FormData,File,Blob,Error,
+  AbortSignal: {
+    any: signals => AbortSignal.any(signals),
+    timeout: milliseconds => { deadlines.push(milliseconds); return AbortSignal.timeout(milliseconds); },
+  },
   process:{env:{RAILWAY_API_BASE_URL:primary,RENDER_API_BASE_URL:backup}},
   fetch:async(url,options)=>{assert.ok([primary,backup].includes(new URL(url).origin));calls.push({url,options});return handler(url,options);},
 });
@@ -65,6 +70,24 @@ check(calls[0].url.startsWith(backup) && result.headers.get('set-cookie').includ
 calls=[];handler=async()=>json(200,{token:'new-railway-jwt'});
 result=await run('POST','/api/usuarios/iniciar-sesion',null,cookie('render','old-jwt'));
 check(calls[0].url.startsWith(primary) && result.headers.get('set-cookie').includes(cookie('railway','new-railway-jwt')),'Fresh login always retries the primary');
+calls=[];deadlines.length=0;
+handler=async url=>url.startsWith(primary)?json(401,{mensaje:'Correo o contraseña incorrectos.'}):Promise.reject(new DOMException('Technical timeout','TimeoutError'));
+result=await run('POST','/api/usuarios/iniciar-sesion');
+check(result.status===401 && (await result.json()).mensaje==='Correo o contraseña incorrectos.','An unavailable legacy host preserves a definitive primary rejection');
+check(deadlines.join(',')==='22000,16000,3500','Primary and legacy credential lookup have separate bounded deadlines');
+calls=[];deadlines.length=0;
+handler=async url=>url.startsWith(primary)?Promise.reject(new DOMException('Technical timeout','TimeoutError')):json(401);
+result=await run('POST','/api/usuarios/iniciar-sesion');
+const timeoutBody=await result.json();
+check(result.status===504 && /tardó demasiado/.test(timeoutBody.mensaje) && !timeoutBody.mensaje.includes('Technical timeout'),'Primary timeout is reported in Spanish, even if the backup rejects credentials');
+check(deadlines.join(',')==='22000,16000,5000','Provider recovery cannot use the old 85-second login budget');
+calls=[];handler=async url=>url.startsWith(primary)?json(503,{mensaje:'Internal details'}):json(503);
+result=await run('POST','/api/usuarios/iniciar-sesion');
+check(result.status===503 && !(await result.json()).mensaje.includes('Internal details'),'Provider errors cannot leak infrastructure details into the login form');
+const canceled=new AbortController();canceled.abort();
+calls=[];handler=async(_,options)=>{throw options.signal.reason;};
+await exports.proxyBackend({method:'POST',path:'/api/usuarios/iniciar-sesion',request:new Request('https://frontend.example.test/api/test',{method:'POST',body:'{}',signal:canceled.signal})});
+check(calls.length===1,'A canceled login never tries another backend');
 calls=[];handler=async()=>json(200,{ok:true});
 await Promise.all(Array.from({length:100},(_,i)=>run('POST',`/api/progreso?user=${i}`,`jwt-${i}`,cookie(i%2?'render':'railway',`jwt-${i}`))));
 check(calls.length===100 && calls.every(({url,options})=>{const i=Number(new URL(url).searchParams.get('user'));return url.startsWith(i%2?backup:primary)&&options.headers.Authorization===`Bearer jwt-${i}`;}),'100 concurrent sessions preserve provider and identity without duplicate writes');

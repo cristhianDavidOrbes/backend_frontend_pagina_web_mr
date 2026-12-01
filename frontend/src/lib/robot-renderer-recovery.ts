@@ -1,5 +1,5 @@
 export type RobotRendererMode = "checking" | "loading" | "ready" | "fallback";
-export type RobotRendererFailure = "model" | "context" | "unsupported" | "save-data" | "compositor";
+export type RobotRendererFailure = "model" | "context" | "unsupported" | "save-data";
 
 export type RobotRendererState = {
   mode: RobotRendererMode;
@@ -36,7 +36,7 @@ export function robotRendererReducer(state: RobotRendererState, action: Action):
     case "ready":
       return state.mode === "loading" ? { ...state, mode: "ready", reason: null } : state;
     case "retry":
-      return state.mode === "fallback" && state.reason !== "compositor"
+      return state.mode === "fallback"
         ? { mode: "loading", attempt: state.attempt + 1, failures: action.resetBudget ? 0 : state.failures, reason: null }
         : state;
     case "unsupported":

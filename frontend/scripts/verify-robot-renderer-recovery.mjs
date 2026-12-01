@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { INITIAL_ROBOT_RENDERER, ROBOT_RENDERER_RETRY_DELAYS, robotRendererReducer as reduce } from "../src/lib/robot-renderer-recovery.ts";
-import { needsCanvasCompositingFallback } from "../src/lib/webgl-compositing.ts";
+import { isVisibleRobotFrame, uses2dRobotPresentation } from "../src/lib/webgl-compositing.ts";
 
 const loading = () => reduce(INITIAL_ROBOT_RENDERER, { type: "initialize", reason: null });
 const fail = (state, reason = "model") => reduce(state, { type: "failed", attempt: state.attempt, reason });
@@ -20,14 +20,21 @@ test("unsupported WebGL and data saving have an explicit fallback", () => {
   }
 });
 
-test("Gecko compositing fallback always stays on the SVG, including after navigation", () => {
-  assert.equal(needsCanvasCompositingFallback("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"), true);
-  assert.equal(needsCanvasCompositingFallback("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0 Safari/537.36"), false);
-  assert.equal(needsCanvasCompositingFallback("Mozilla/5.0 AppleWebKit/605.1.15 FxiOS/148.0 Mobile/15E148 Safari/605.1.15"), false);
-  const state = reduce(INITIAL_ROBOT_RENDERER, { type: "initialize", reason: "compositor" });
-  assert.equal(state.mode, "fallback");
-  assert.equal(state.reason, "compositor");
-  assert.strictEqual(retry(state, true), state);
+test("Gecko selects the compatible 2D surface, but Chromium and iOS Firefox do not", () => {
+  assert.equal(uses2dRobotPresentation("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"), true);
+  assert.equal(uses2dRobotPresentation("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0 Safari/537.36"), false);
+  assert.equal(uses2dRobotPresentation("Mozilla/5.0 AppleWebKit/605.1.15 FxiOS/148.0 Mobile/15E148 Safari/605.1.15"), false);
+});
+
+test("the robot frame contains both a visible model and a transparent background", () => {
+  const transparent = [0, 0, 0, 0];
+  const black = [0, 0, 0, 255];
+  const robot = [120, 200, 210, 255];
+  const pixels = (...samples) => new Uint8ClampedArray(samples.flat());
+  assert.equal(isVisibleRobotFrame(pixels(...Array(8).fill(transparent))), false);
+  assert.equal(isVisibleRobotFrame(pixels(...Array(8).fill(black))), false);
+  assert.equal(isVisibleRobotFrame(pixels(...Array(8).fill(robot))), false);
+  assert.equal(isVisibleRobotFrame(pixels(robot, transparent, robot, transparent, robot, transparent)), true);
 });
 
 test("late initialization cannot overwrite a loaded or failed renderer", () => {

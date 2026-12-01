@@ -6,6 +6,10 @@ const DEFAULT_API_BASE_URL = "https://algolab-backend-production.up.railway.app"
 const LEGACY_RENDER_URL = "https://algolab-backend-7j0h.onrender.com";
 const AFFINITY_COOKIE = "algolab_backend";
 const BACKEND_TIMEOUT_MS = 85_000;
+const LOGIN_TOTAL_TIMEOUT_MS = 22_000;
+const LOGIN_PRIMARY_TIMEOUT_MS = 16_000;
+const LOGIN_BACKUP_TIMEOUT_MS = 5_000;
+const LEGACY_LOGIN_LOOKUP_TIMEOUT_MS = 3_500;
 
 type ProxyOptions = {
   request: Request;
@@ -51,10 +55,16 @@ function authorizationHeaders(request: Request): Headers {
   return headers;
 }
 
-function backendSignal(request: Request) {
-  // El cliente espera 90 s: responder antes y cancelar también al salir de la
-  // página evita dejar conexiones huérfanas cuando muchos usuarios consultan.
-  return AbortSignal.any([request.signal, AbortSignal.timeout(BACKEND_TIMEOUT_MS)]);
+function backendSignal(request: Request, timeout = BACKEND_TIMEOUT_MS) {
+  return AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]);
+}
+
+function loginUnavailable(timedOut: boolean) {
+  return NextResponse.json({
+    mensaje: timedOut
+      ? "El servidor de acceso tardó demasiado en responder. Espera unos segundos y vuelve a intentar."
+      : "El inicio de sesión no está disponible por el momento. Vuelve a intentar en unos segundos.",
+  }, { status: timedOut ? 504 : 503, headers: { "Cache-Control": "private, no-store" } });
 }
 
 async function respuestaJson(respuesta: Response) {
@@ -75,8 +85,8 @@ async function respuestaJson(respuesta: Response) {
 }
 
 export async function proxyBackend({ request, path, method }: ProxyOptions) {
+  const login = method === "POST" && path.endsWith("/iniciar-sesion");
   try {
-    const login = method === "POST" && path.endsWith("/iniciar-sesion");
     let baseUrl = login ? primaryUrl() : apiBaseUrl(request);
     const authorization = request.headers.get("authorization");
     const headers: HeadersInit = {
@@ -91,7 +101,7 @@ export async function proxyBackend({ request, path, method }: ProxyOptions) {
       headers["X-2FA-Session-Token"] = session2fa;
     }
 
-    const signal = backendSignal(request);
+    const signal = backendSignal(request, login ? LOGIN_TOTAL_TIMEOUT_MS : BACKEND_TIMEOUT_MS);
     const options: RequestInit = {
       method,
       headers,
@@ -100,24 +110,36 @@ export async function proxyBackend({ request, path, method }: ProxyOptions) {
       signal,
     };
     const backup = renderUrl();
+    const loginAttempt = (host: string, timeout: number) => fetch(`${host}${path}`, {
+      ...options,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+    });
     let respuesta: Response;
     try {
-      respuesta = await fetch(`${baseUrl}${path}`, { ...options, signal: login && backup ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : signal });
+      respuesta = login && backup
+        ? await loginAttempt(baseUrl, LOGIN_PRIMARY_TIMEOUT_MS)
+        : await fetch(`${baseUrl}${path}`, options);
     } catch (error) {
       if (!login || !backup || signal.aborted) throw error;
+      const alternate = await loginAttempt(backup, LOGIN_BACKUP_TIMEOUT_MS).catch(() => null);
+      // A different account database cannot declare Railway credentials invalid.
+      if (!alternate?.ok) throw error;
       baseUrl = backup;
-      respuesta = await fetch(`${baseUrl}${path}`, options);
+      respuesta = alternate;
     }
     // Only authentication and recovery of pre-migration read-only sessions are
     // retried. Never replay a progress update, registration or another mutation.
     const legacySession = method === "GET" && Boolean(authorization) && !affinity(request) && respuesta.status === 401;
-    if (backup && baseUrl !== backup && (legacySession || login && [401, 404, 502, 503, 504].includes(respuesta.status))) {
+    if (backup && baseUrl !== backup && !signal.aborted && (legacySession || login && [401, 404, 502, 503, 504].includes(respuesta.status))) {
       try {
-        const alternate = await fetch(`${backup}${path}`, options);
+        const alternate = login
+          ? await loginAttempt(backup, respuesta.status === 401 ? LEGACY_LOGIN_LOOKUP_TIMEOUT_MS : LOGIN_BACKUP_TIMEOUT_MS)
+          : await fetch(`${backup}${path}`, options);
         if (alternate.ok) { respuesta = alternate; baseUrl = backup; }
       } catch { /* Keep the original response; never turn an outage into a logout. */ }
     }
 
+    if (login && respuesta.status >= 500) return loginUnavailable(respuesta.status === 504);
     const response = await respuestaJson(respuesta);
     if (response.ok) {
       if (legacySession && baseUrl === backup && authorization) setAffinity(response, request, baseUrl, authorization.replace(/^Bearer\s+/i, ""));
@@ -129,6 +151,7 @@ export async function proxyBackend({ request, path, method }: ProxyOptions) {
     }
     return response;
   } catch (error) {
+    if (login) return loginUnavailable(error instanceof Error && error.name === "TimeoutError");
     const msg = error instanceof Error ? error.message : "Error de red";
     return NextResponse.json(
       {

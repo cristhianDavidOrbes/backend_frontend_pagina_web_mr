@@ -5,7 +5,7 @@ import { createRobot } from './robot.js';
 import { createCar } from './car.js';
 import { createLandingRobotPass } from './landing-robot.js';
 import { createLandingBehavior } from './landing-behavior.js';
-import { renderQuality } from './render-quality.js';
+import { createFrameBudget, renderQuality } from './render-quality.js';
 import { carDeparture, EXIT_APPROACH, EXIT_ARC } from './prop-motion.js';
 import { DOOR_MOUNT, doorPose } from './door-motion.js';
 
@@ -18,11 +18,15 @@ const parameters = new URLSearchParams(location.search);
 let portrait = matchMedia('(orientation: portrait)').matches;
 const siteIntro = parameters.get('site') === '1';
 const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
-const quality = () => renderQuality({ width: innerWidth, height: innerHeight, pixelRatio: devicePixelRatio || 1, coarse: matchMedia('(pointer: coarse)').matches, memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency });
+const gecko = /\bFirefox\/\d/.test(navigator.userAgent);
+const budget = createFrameBudget();
+const quality = () => renderQuality({ width: innerWidth, height: innerHeight, pixelRatio: devicePixelRatio || 1, coarse: matchMedia('(pointer: coarse)').matches, memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency, softwareComposition: gecko, level: budget.level });
 const initialQuality = quality();
-const initialRatio = initialQuality.ratio;
-let WIDTH = Math.round(innerWidth * initialRatio);
-let HEIGHT = Math.round(innerHeight * initialRatio);
+let currentQuality = initialQuality;
+let appliedLevel = 0;
+let WIDTH = Math.max(1, Math.round(innerWidth * initialQuality.ratio));
+let HEIGHT = Math.max(1, Math.round(innerHeight * initialQuality.ratio));
+let lastShadowTime = -Infinity, lastEmbeddedRequest = 0, shadowPasses = 0;
 let embeddedLanding = false, landingStarted = 0, lastLandingFrame = 0, embeddedVisible = true, embeddedYaw = 0, embeddedPitch = 0, reactionKind = '';
 const landingBehavior = createLandingBehavior();
 let landingPose = landingBehavior.diagnostics();
@@ -34,7 +38,6 @@ canvas.height = HEIGHT;
 // Gecko can present the accelerated 2D surface as solid black when its source
 // is a transparent WebGL canvas. Keep the buffer for the copy and use the
 // software 2D composition path there.
-const gecko = /\bFirefox\/\d/.test(navigator.userAgent);
 const ctx = canvas.getContext('2d', { alpha: true, willReadFrequently: gecko });
 function reportRenderFailure(error) {
  ready=false;playing=false;embeddedLanding=false;
@@ -53,6 +56,7 @@ const renderer = createRenderer();
 renderer.setSize(WIDTH, HEIGHT, false);
 renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
@@ -63,6 +67,19 @@ scene.fog = new THREE.Fog('#d6dac9', 16, 35);
 const camera = new THREE.PerspectiveCamera(40, WIDTH / HEIGHT, .1, 60);
 function fitCamera(){const aspect=WIDTH/HEIGHT,reference=portrait?720/1280:16/9;camera.aspect=aspect;camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(20))*Math.max(1,reference/aspect)));camera.updateProjectionMatrix();}
 fitCamera();
+function resizeCanvas(){
+ appliedLevel=budget.level;
+ currentQuality=quality();
+ const width=Math.max(1,Math.round(innerWidth*currentQuality.ratio)),height=Math.max(1,Math.round(innerHeight*currentQuality.ratio));
+ if(width!==WIDTH||height!==HEIGHT){WIDTH=width;HEIGHT=height;canvas.width=WIDTH;canvas.height=HEIGHT;renderer.setSize(WIDTH,HEIGHT,false);}
+ if(sun.shadow.mapSize.x!==currentQuality.shadowSize){
+  sun.shadow.mapSize.setScalar(currentQuality.shadowSize);
+  sun.shadow.map?.dispose();
+  sun.shadow.map=null;
+  lastShadowTime=-Infinity;
+ }
+ fitCamera();
+}
 scene.add(new THREE.HemisphereLight('#e7f6ff', '#9d7756', 2));
 const sun = new THREE.DirectionalLight('#fff0d4', 3.4);
 sun.position.set(-3, 7, 5);
@@ -217,7 +234,7 @@ let robot,landing,ready=false,time=0,playing=false,last=null,reduced=motionPrefe
 function setWorldActive(active){if(worldActive===active)return;worldActive=active;for(const child of scene.children){if(child.isLight||child===robot?.root)continue;child.visible=active;child.matrixWorldAutoUpdate=active;}}
 const soundtrack={sync(){},time:fallback=>fallback,diagnostics:()=>({externalClock:true})};
 function fit(group,position,rotation,size){group.position.set(...position);group.rotation.set(...rotation);group.scale.set(...size);}
-function renderAtTime(t){
+function renderAtTime(t, liveFrame=false){
  t=clamp(t,0,DURATION);let anim=t*STORY_DURATION/DURATION;
  // The room has gone: keep only this same actor alive, not the whole film simulation.
  if(embeddedLanding&&robot&&lastWorldTime===20&&t===DURATION){
@@ -304,7 +321,8 @@ function renderAtTime(t){
  worldPasses=0;
  if(anim<19.08){
   if(robot)robot.root.visible=anim<17.2;
-  renderer.shadowMap.autoUpdate=anim<17.2;
+  const refreshShadow=!liveFrame||!Number.isFinite(lastShadowTime)||(anim<17.2&&Math.abs(anim-lastShadowTime)>=currentQuality.shadowInterval);
+  if(refreshShadow){renderer.shadowMap.needsUpdate=true;lastShadowTime=anim;shadowPasses++;}
   renderer.render(scene,camera);ctx.globalAlpha=1-phase(anim,17.2,19.08);ctx.drawImage(renderer.domElement,0,0,WIDTH,HEIGHT);ctx.globalAlpha=1;
   worldPasses=1;
  }
@@ -312,6 +330,7 @@ function renderAtTime(t){
  if(landing){const project=(group,offset=0)=>{const p=group.position.clone();p.y+=offset;p.project(camera);return [(p.x+1)*960,(1-p.y)*540];};landing.draw(ctx,anim,{robot:project(robot.root,1.25),book:project(book),door:project(doors,1),code:project(code),brand:project(shell)});}
  if(robot&&anim>=17.2)landingRobot.draw(robot,anim);
  lastWorldTime=anim;
+ if(siteIntro)return;
  document.querySelector('#seek').value=t;document.querySelector('#time').textContent=`00:${String(Math.floor(t)).padStart(2,'0')} / 00:20`;
  const chapter=chapters.find(c=>anim<c.end)||chapters.at(-1);document.querySelectorAll('[data-time]').forEach((b,i)=>b.setAttribute('aria-current',String(i===chapters.indexOf(chapter))));
 }
@@ -357,9 +376,9 @@ let warmTimer, warmIdle, warmDisposed=false;
 function warmLaterShots(){
  const jobs=[()=>landingRobot.prepare(robot),()=>renderer.compileAsync(car,camera,scene),()=>renderer.compileAsync(consoleFit,camera,scene),()=>renderer.compileAsync(book,camera,scene),()=>renderer.compileAsync(vinyl,camera,scene),()=>renderer.compileAsync(code,camera,scene)];
  const schedule=()=>{
-  if(warmDisposed||!jobs.length||document.hidden||!worldActive)return;
+  if(warmDisposed||!jobs.length||document.hidden||!worldActive||budget.level>0)return;
   const work=()=>{warmIdle=undefined;if(warmDisposed||document.hidden||!worldActive)return;Promise.resolve().then(jobs.shift()).catch(error=>console.warn('Optional shader warmup failed',error)).finally(()=>{if(!warmDisposed)warmTimer=setTimeout(schedule,120);});};
-  if(typeof requestIdleCallback==='function')warmIdle=requestIdleCallback(work,{timeout:500});else warmTimer=setTimeout(work,50);
+  if(typeof requestIdleCallback==='function')warmIdle=requestIdleCallback(work);else if(!initialQuality.modest)warmTimer=setTimeout(work,50);
  };
  // Let the first real frame and the soundtrack start before preparing props
  // that will not enter the story for several more seconds.
@@ -386,7 +405,18 @@ window.addEventListener('message',event=>{
  const data=event.data;
  if(data.type==='algolab:hello'&&ready)parent.postMessage({type:'algolab:ready',instanceId:robot.root.uuid,rendererId},location.origin);
  if(data.target&&[data.target.x,data.target.y,data.target.height].every(Number.isFinite))embeddedTarget=data.target;
- if(data.type==='algolab:render'&&ready){setWorldActive(true);embeddedLanding=false;window.__renderAtTime(Number(data.time)||0);parent.postMessage({type:'algolab:frame',time,anchors:embeddedAnchors(),instanceId:robot.root.uuid,rendererId},location.origin);}
+ if(data.type==='algolab:render'&&ready){
+  const start=performance.now(),next=clamp(Number(data.time)||0,0,DURATION),gap=lastEmbeddedRequest?start-lastEmbeddedRequest:0;
+  if(gap>=250||next<=time)budget.reset();
+  lastEmbeddedRequest=start;
+  setWorldActive(true);embeddedLanding=false;playing=false;reduced=false;time=next;
+  try {
+   if(appliedLevel!==budget.level)resizeCanvas();
+   renderAtTime(time,true);
+   if(time<17.2)budget.sample({cost:performance.now()-start,gap});
+   parent.postMessage({type:'algolab:frame',id:data.id,time,anchors:time>=16.8?embeddedAnchors():undefined,instanceId:robot.root.uuid,rendererId},location.origin);
+  } catch(error) { reportRenderFailure(error); }
+ }
  if(data.type==='algolab:land'&&ready){embeddedLanding=true;landingStarted=performance.now();landingBehavior.reset(landingStarted);window.__renderAtTime(20);setWorldActive(false);}
  if(data.type==='algolab:target'){embeddedVisible=data.visible!==false;if(ready&&embeddedLanding)renderAtTime(20);}
  if(data.type==='algolab:signal'&&embeddedLanding){landingBehavior.react(data.kind,performance.now());reactionKind=landingBehavior.diagnostics().kind;}
@@ -395,8 +425,7 @@ window.addEventListener('message',event=>{
 });
 window.addEventListener('resize',()=>{
  portrait=matchMedia('(orientation: portrait)').matches;cameraKeys=portrait?portraitCameraKeys:landscapeCameraKeys;
- const ratio=quality().ratio;
- WIDTH=Math.round(innerWidth*ratio);HEIGHT=Math.round(innerHeight*ratio);canvas.width=WIDTH;canvas.height=HEIGHT;renderer.setSize(WIDTH,HEIGHT,false);fitCamera();if(ready)renderAtTime(time);
+ resizeCanvas();if(ready)renderAtTime(time);
 });
-window.__continuityDiagnostics=()=>({instanceId:robot?.root.uuid,rendererId,landed:embeddedLanding,time,reactionKind,yaw:embeddedYaw,pitch:embeddedPitch,behavior:landingBehavior.diagnostics(),canvasCount:document.querySelectorAll('canvas').length,landing:landingRobot.diagnostics(),performance:{worldPasses,worldActive,pixels:WIDTH*HEIGHT,budget:quality().pixels,shadowSize:initialQuality.shadowSize}});
+window.__continuityDiagnostics=()=>({instanceId:robot?.root.uuid,rendererId,landed:embeddedLanding,time,reactionKind,yaw:embeddedYaw,pitch:embeddedPitch,behavior:landingBehavior.diagnostics(),canvasCount:document.querySelectorAll('canvas').length,landing:landingRobot.diagnostics(),performance:{worldPasses,worldActive,pixels:WIDTH*HEIGHT,budget:currentQuality.pixels,shadowSize:currentQuality.shadowSize,qualityLevel:appliedLevel,shadowPasses}});
 renderer.domElement.addEventListener('webglcontextlost',()=>reportRenderFailure('WebGL context lost'));
