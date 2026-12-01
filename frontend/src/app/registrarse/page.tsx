@@ -168,7 +168,7 @@ export default function RegistrarsePage() {
               setCorreo(event.target.value);
               if (errores.correo) setErrores((e) => ({ ...e, correo: undefined }));
             }}
-            placeholder="tu@campusucc.edu.co"
+            placeholder="example@gmail.com"
             type="email"
             value={correo}
           />

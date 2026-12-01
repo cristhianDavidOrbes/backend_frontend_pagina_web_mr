@@ -44,11 +44,22 @@ export default function EstudianteRankingPage() {
     const stop = startVisibleRefresh(() => apiRequest<Ranking>("/api/ranking", token, {
       cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]),
     })
-      .then((data) => { if (!cancelado) { setRanking(data); setError(""); } })
+      .then((data) => {
+        if (cancelado) return;
+        setRanking(data);
+        setError("");
+        setPerfil((actual) => {
+          if (!actual) return null;
+          const item = data.estudiantes.find((student) => student.usuarioId === actual.id);
+          return item && (item.avatarUrl !== actual.avatarUrl || item.avatar !== actual.avatar)
+            ? { ...actual, avatarUrl: item.avatarUrl, avatar: item.avatar }
+            : actual;
+        });
+      })
       .catch((reason: unknown) => {
         if (!cancelado) setError(reason instanceof Error ? reason.message : "No pudimos cargar el ranking.");
       })
-      .finally(() => { if (!cancelado) setLoading(false); }), 30_000);
+      .finally(() => { if (!cancelado) setLoading(false); }), 10_000);
     return () => { cancelado = true; stop(); controller.abort(); };
   }, [hydrated, token]);
 

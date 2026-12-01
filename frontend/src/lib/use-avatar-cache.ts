@@ -9,51 +9,38 @@
 const urlCache = new Map<string, string>();
 const pendingRequests = new Map<string, Promise<string | null>>();
 
-export function getCachedAvatarUrl(url: string): string | null {
-  return urlCache.get(url) ?? null;
+function cacheKey(url: string, token: string) {
+  return JSON.stringify([token, url]);
 }
 
-export function invalidateAvatarCache(url?: string) {
-  if (url) {
-    const existing = urlCache.get(url);
-    if (existing) {
-      URL.revokeObjectURL(existing);
-      urlCache.delete(url);
-    }
-  } else {
-    for (const objUrl of urlCache.values()) {
-      URL.revokeObjectURL(objUrl);
-    }
-    urlCache.clear();
-  }
+export function getCachedAvatarUrl(url: string, token: string): string | null {
+  return urlCache.get(cacheKey(url, token)) ?? null;
 }
 
 export async function fetchAndCacheAvatar(
   url: string,
-  token?: string,
-  signal?: AbortSignal,
+  token: string,
 ): Promise<string | null> {
-  const cached = urlCache.get(url);
+  if (!token || !url.startsWith("/api/avatar?")) return null;
+  const key = cacheKey(url, token);
+  const cached = urlCache.get(key);
   if (cached) {
     return cached;
   }
 
-  const inflight = pendingRequests.get(url);
+  const inflight = pendingRequests.get(key);
   if (inflight) {
     return inflight;
-  }
-
-  const headers: HeadersInit = {};
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
   }
 
   const request = (async () => {
     try {
       const response = await fetch(url, {
-        headers,
-        signal,
+        headers: { Authorization: `Bearer ${token}` },
+        // Closing one view must not cancel a download shared by other views.
+        signal: AbortSignal.timeout(10_000),
         cache: "no-store",
+        redirect: "error",
       });
       if (!response.ok) {
         return null;
@@ -63,24 +50,15 @@ export async function fetchAndCacheAvatar(
         return null;
       }
       const objectUrl = URL.createObjectURL(blob);
-      urlCache.set(url, objectUrl);
+      urlCache.set(key, objectUrl);
       return objectUrl;
-    } catch (error: unknown) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return null;
-      }
+    } catch {
       return null;
     } finally {
-      pendingRequests.delete(url);
+      pendingRequests.delete(key);
     }
   })();
 
-  pendingRequests.set(url, request);
+  pendingRequests.set(key, request);
   return request;
-}
-
-export function releaseAvatarUrl(url?: string) {
-  if (url) {
-    // Mantenemos los Object URLs en memoria durante la sesión para navegación instantánea
-  }
 }

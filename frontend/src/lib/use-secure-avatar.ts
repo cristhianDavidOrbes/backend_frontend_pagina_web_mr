@@ -6,33 +6,31 @@ import { avatarUrlParaCliente } from "@/lib/avatar";
 import { fetchAndCacheAvatar, getCachedAvatarUrl } from "@/lib/use-avatar-cache";
 import { useAuthSession } from "@/lib/use-auth-session";
 
-/**
- * Entrega la URL pública optimizada del avatar para el cliente.
- * El navegador y Next.js gestionan de forma nativa la caché HTTP y la revalidación.
- */
 export function useSecureAvatarUrl(avatarUrl: string | null | undefined): string | null {
   const { token } = useAuthSession();
   const url = avatarUrlParaCliente(avatarUrl);
-  const directUrl = url && (url.startsWith("blob:") || url.startsWith("data:image/")) ? url : null;
-  const [resolved, setResolved] = useState<{ source: string; objectUrl: string } | null>(() => {
-    if (!url || directUrl) return null;
-    const cached = getCachedAvatarUrl(url);
-    return cached ? { source: url, objectUrl: cached } : null;
+  const protectedUrl = url?.startsWith("/api/avatar?") ? url : null;
+  const id = protectedUrl ? new URLSearchParams(protectedUrl.split("?")[1]).get("id") : null;
+  const [resolved, setResolved] = useState<{ id: string | null; token: string; objectUrl: string } | null>(() => {
+    if (!protectedUrl || !token) return null;
+    const cached = getCachedAvatarUrl(protectedUrl, token);
+    return cached ? { id, token, objectUrl: cached } : null;
   });
 
   useEffect(() => {
-    if (!url || directUrl || !token) {
-      return;
+    if (!protectedUrl || !token) return;
+    let active = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    async function load(source: string, canRetry: boolean) {
+      const objectUrl = await fetchAndCacheAvatar(source, token);
+      if (!active) return;
+      if (objectUrl) setResolved({ id, token, objectUrl });
+      else if (canRetry) retry = setTimeout(() => void load(source, false), 1000);
     }
+    void load(protectedUrl, true);
+    return () => { active = false; clearTimeout(retry); };
+  }, [id, protectedUrl, token]);
 
-    const controller = new AbortController();
-    void fetchAndCacheAvatar(url, token, controller.signal).then((objectUrl) => {
-      if (!controller.signal.aborted && objectUrl) {
-        setResolved({ source: url, objectUrl });
-      }
-    });
-    return () => controller.abort();
-  }, [directUrl, token, url]);
-
-  return directUrl ?? (resolved?.source === url ? resolved.objectUrl : null);
+  if (!protectedUrl) return url;
+  return resolved && resolved.id === id && resolved.token === token ? resolved.objectUrl : null;
 }

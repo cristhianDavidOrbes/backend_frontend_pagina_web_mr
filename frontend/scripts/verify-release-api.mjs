@@ -108,6 +108,19 @@ const avatar = await backend.proxyBackendAvatar(new Request("http://localhost/ap
 check(avatar.status === 200 && avatarMethods.join(",") === "PUT,POST", "Avatar compatibility fallback must preserve supported methods");
 check(avatarSignals[0] === avatarSignals[1], "Avatar retries must share one timeout budget");
 
+let photoRequest;
+behavior = async (url, init) => {
+  photoRequest = { url, init };
+  return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png" } });
+};
+const photo = await backend.proxyBackendAvatarPublico(new Request("http://localhost/api/avatar?id=27&v=second", {
+  headers: { Authorization: "Bearer synthetic-observer" },
+}), "27", "second");
+check(photoRequest.url.endsWith("/api/usuarios/27/avatar?v=second"), "The authenticated photo request preserves its version");
+check(photoRequest.init.headers.get("Authorization") === "Bearer synthetic-observer", "The proxy authenticates the requesting viewer");
+check(photoRequest.init.cache === "no-store" && photo.headers.get("Cache-Control") === "private, no-store", "Protected profile photos are not stale in an intermediary cache");
+check(photo.headers.get("Content-Type") === "image/png" && (await photo.arrayBuffer()).byteLength === 3, "The photo keeps its type and bytes");
+
 behavior = async () => new Response(new ReadableStream({ start(controller) { controller.error(new Error("Synthetic interrupted response body")); } }));
 const brokenBody = await backend.proxyBackend({ request: new Request("http://localhost/api/me"), path: "/api/me", method: "GET" });
 check(brokenBody.status === 502, "Interrupted backend response bodies must become an explicit retryable error");
@@ -233,7 +246,9 @@ for (const pagePath of [
   function render() { cursor = 0; effects.length = 0; return page.default(); }
   render();
   const cleanups = effects.map((effect) => effect.callback()).filter(Boolean);
-  check(refreshers.length === 1 && refreshers[0].interval === 30_000, `${pagePath} must poll only every 30 seconds while visible`);
+  // The ranking also supplies current profile photo versions.
+  const expectedInterval = pagePath === "estudiante/ranking/page.tsx" ? 10_000 : 30_000;
+  check(refreshers.length === 1 && refreshers[0].interval === expectedInterval, `${pagePath} must poll once per ${expectedInterval / 1000} seconds while visible`);
   await refreshers[0].refresh();
   if (pagePath === "docente/estudiantes/page.tsx") {
     states[2] = students[1];

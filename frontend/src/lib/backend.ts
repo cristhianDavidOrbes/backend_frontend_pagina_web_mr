@@ -253,10 +253,8 @@ export async function proxyBackendAvatarPublico(
     const headers = new Headers();
     const contentType = respuesta.headers.get("content-type") || "image/jpeg";
     headers.set("Content-Type", contentType);
-    headers.set("Cache-Control", "private, max-age=86400");
-    if (version) {
-      headers.set("ETag", `"${version}"`);
-    }
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("Vary", "Authorization, Cookie");
 
     return new Response(arrayBuffer, { status: 200, headers });
   } catch (error) {
