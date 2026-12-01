@@ -24,8 +24,8 @@ const requests = [];
 const blockedExternalOrigins = new Set();
 const check = (condition, message) => { assert.ok(condition, message); checks.push(message); console.log(`PASS: ${message}`); };
 
-async function setup(name, { fail = () => false, reduce = false, saveData = false } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 980 }, reducedMotion: reduce ? "reduce" : "no-preference" });
+async function setup(name, { fail = () => false, reduce = false, saveData = false, userAgent } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 980 }, reducedMotion: reduce ? "reduce" : "no-preference", ...(userAgent ? { userAgent } : {}) });
   contexts.push(context);
   await context.addInitScript(({ saveData }) => {
     sessionStorage.setItem("algolab.auth-robot.easter-egg.session.v1", "drawn");
@@ -84,6 +84,19 @@ async function navigateAuth(test, route) {
 }
 
 try {
+  const gecko = await setup("gecko-compositing-compatibility", {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0",
+  });
+  const fallback = gecko.page.locator(`${stageSelector}.robot-stage-fallback[data-renderer-reason="compositor"]`);
+  await fallback.locator(".robot-poster.is-visible svg").waitFor({ state: "visible", timeout: 30000 });
+  await gecko.page.locator("#correo").fill("gecko-only@example.invalid");
+  check(await gecko.page.locator("#correo").inputValue() === "gecko-only@example.invalid", "The compatible mascot does not obstruct the login form");
+  await navigateAuth(gecko, "/registrarse");
+  await fallback.locator(".robot-poster.is-visible svg").waitFor({ state: "visible", timeout: 10000 });
+  check(gecko.modelRequests === 0 && await gecko.page.locator(`${stageSelector} canvas`).count() === 0, "Firefox/Zen selection keeps the SVG on login and registration without creating a WebGL canvas");
+  check(gecko.documents === 1, "Firefox/Zen selection preserves client-side navigation between auth pages");
+  await gecko.context.close();
+
   const transient = await setup("transient-network", { fail: (attempt) => attempt === 1 });
   await transient.page.locator(`${stageSelector}.robot-stage-fallback`).waitFor({ timeout: 30000 });
   await transient.page.locator("#correo").fill("recovery-only@example.invalid");

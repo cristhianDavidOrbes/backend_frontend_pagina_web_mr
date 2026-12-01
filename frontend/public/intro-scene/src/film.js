@@ -31,8 +31,25 @@ const rendererId = `scene-${Date.now().toString(36)}-${Math.random().toString(36
 const canvas = document.querySelector('#filmCanvas');
 canvas.width = WIDTH;
 canvas.height = HEIGHT;
-const ctx = canvas.getContext('2d', { alpha: true });
-const renderer = new THREE.WebGLRenderer({ antialias: initialQuality.antialias, alpha: true });
+// Gecko can present the accelerated 2D surface as solid black when its source
+// is a transparent WebGL canvas. Keep the buffer for the copy and use the
+// software 2D composition path there.
+const gecko = /\bFirefox\/\d/.test(navigator.userAgent);
+const ctx = canvas.getContext('2d', { alpha: true, willReadFrequently: gecko });
+function reportRenderFailure(error) {
+ ready=false;playing=false;embeddedLanding=false;
+ document.querySelector('#loading').textContent='No se pudo dibujar la escena de AlgoLab en este navegador.';
+ parent.postMessage({type:'algolab:error',message:String(error)},location.origin);
+}
+function createRenderer() {
+ try {
+  return new THREE.WebGLRenderer({ antialias: initialQuality.antialias, alpha: true, preserveDrawingBuffer: gecko });
+ } catch (error) {
+  parent.postMessage({type:'algolab:error',message:String(error)},location.origin);
+  throw error;
+ }
+}
+const renderer = createRenderer();
 renderer.setSize(WIDTH, HEIGHT, false);
 renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = true;
@@ -349,7 +366,14 @@ function warmLaterShots(){
  warmTimer=setTimeout(schedule,250);
 }
 addEventListener('pagehide',()=>{warmDisposed=true;clearTimeout(warmTimer);if(warmIdle!==undefined&&typeof cancelIdleCallback==='function')cancelIdleCallback(warmIdle);});
-Promise.all([createRobot(scene),siteIntro?Promise.resolve(null):import('./landing-morph.js').then(module=>module.createLandingMorph()),brandReady,room.ready]).then(([r,l])=>{robot=r;landing=l;ready=true;document.querySelector('#loading').hidden=true;renderAtTime(0);performance.mark('algolab:intro:first-frame');parent.postMessage({type:'algolab:ready',instanceId:robot.root.uuid,rendererId},location.origin);warmLaterShots();}).catch(error=>{document.querySelector('#loading').textContent='No se pudo cargar la escena. Abre la demo desde el servidor local y recarga.';parent.postMessage({type:'algolab:error',message:String(error)},location.origin);console.error(error);});
+function hasRoomFrame() {
+ const sample=document.createElement('canvas');sample.width=8;sample.height=8;
+ const probe=sample.getContext('2d');probe.drawImage(canvas,0,0,8,8);
+ const pixels=probe.getImageData(0,0,8,8).data;
+ for(let i=0;i<pixels.length;i+=4)if(pixels[i+3]>200&&Math.max(pixels[i],pixels[i+1],pixels[i+2])>24)return true;
+ return false;
+}
+Promise.all([createRobot(scene),siteIntro?Promise.resolve(null):import('./landing-morph.js').then(module=>module.createLandingMorph()),brandReady,room.ready]).then(([r,l])=>{robot=r;landing=l;renderAtTime(0);if(!hasRoomFrame())throw new Error('The first scene frame was blank');ready=true;document.querySelector('#loading').hidden=true;performance.mark('algolab:intro:first-frame');parent.postMessage({type:'algolab:ready',instanceId:robot.root.uuid,rendererId},location.origin);warmLaterShots();}).catch(reportRenderFailure);
 function loop(now){if(last===null)last=now;const dt=Math.min((now-last)/1000,.1);last=now;if(ready&&embeddedLanding&&embeddedVisible&&!document.hidden&&now-lastLandingFrame>=33){renderAtTime(20);lastLandingFrame=now;}if(ready&&playing){time=soundtrack.time(Math.min(time+dt,DURATION));renderAtTime(time);if(time>=DURATION){playing=false;soundtrack.sync();sync();}}requestAnimationFrame(loop);}requestAnimationFrame(loop);
 
 
@@ -375,4 +399,4 @@ window.addEventListener('resize',()=>{
  WIDTH=Math.round(innerWidth*ratio);HEIGHT=Math.round(innerHeight*ratio);canvas.width=WIDTH;canvas.height=HEIGHT;renderer.setSize(WIDTH,HEIGHT,false);fitCamera();if(ready)renderAtTime(time);
 });
 window.__continuityDiagnostics=()=>({instanceId:robot?.root.uuid,rendererId,landed:embeddedLanding,time,reactionKind,yaw:embeddedYaw,pitch:embeddedPitch,behavior:landingBehavior.diagnostics(),canvasCount:document.querySelectorAll('canvas').length,landing:landingRobot.diagnostics(),performance:{worldPasses,worldActive,pixels:WIDTH*HEIGHT,budget:quality().pixels,shadowSize:initialQuality.shadowSize}});
-window.addEventListener('webglcontextlost',()=>parent.postMessage({type:'algolab:error',message:'WebGL context lost'},location.origin),true);
+renderer.domElement.addEventListener('webglcontextlost',()=>reportRenderFailure('WebGL context lost'));

@@ -18,6 +18,7 @@ import { Box3, Color, Group, Mesh, MeshStandardMaterial, Vector3, type BufferGeo
 import { INITIAL_ROBOT_RENDERER, ROBOT_RENDERER_RETRY_DELAYS, robotRendererReducer } from "@/lib/robot-renderer-recovery";
 import type { CompanionPose } from "@/lib/auth-robot-motion";
 import { robotGpuBudget } from "@/lib/robot-gpu-budget";
+import { needsCanvasCompositingFallback } from "@/lib/webgl-compositing";
 
 /**
  * Robot de AlgoLab (modelo GLB exportado desde Unity) con reacciones.
@@ -1025,7 +1026,9 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
     media.addEventListener("change", update);
     document.addEventListener("visibilitychange", updateVisibility);
 
-    const initialReason = savesData() ? "save-data" : supportsWebGL2() ? null : "unsupported";
+    const initialReason = needsCanvasCompositingFallback(navigator.userAgent)
+      ? "compositor"
+      : savesData() ? "save-data" : supportsWebGL2() ? null : "unsupported";
     const id = window.setTimeout(() => {
       dispatch({ type: "initialize", reason: initialReason });
       setOnline(navigator.onLine);
@@ -1049,7 +1052,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
   }, [attempt, mode]);
 
   const retry3D = useCallback((resetBudget: boolean) => {
-    if (mode !== "fallback" || retryPending.current || document.hidden || !visible || !navigator.onLine || savesData()) return false;
+    if (mode !== "fallback" || reason === "compositor" || retryPending.current || document.hidden || !visible || !navigator.onLine || savesData()) return false;
     // Un GLB fallido queda cacheado por Suspense. Se limpia antes del sondeo,
     // aunque en ese momento tampoco esté disponible WebGL2.
     if (reason === "model") useGLTF.clear(MODEL_URL);
@@ -1064,7 +1067,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
   }, [attempt, mode, reason, visible]);
 
   useEffect(() => {
-    if (mode !== "fallback" || reason === "save-data" || reason === "unsupported" || !visible || !documentVisible || !online) return;
+    if (mode !== "fallback" || reason === "save-data" || reason === "unsupported" || reason === "compositor" || !visible || !documentVisible || !online) return;
     const delay = ROBOT_RENDERER_RETRY_DELAYS[failures - 1];
     if (delay === undefined) return;
     const timer = window.setTimeout(() => retry3D(false), delay);
@@ -1125,6 +1128,7 @@ export function RobotStage({ signal = null, presence = "hero", draggable = true,
       data-facing={facing}
       data-renderer-attempt={attempt}
       data-renderer-failures={failures}
+      data-renderer-reason={reason ?? undefined}
       ref={hostRef}
       role="img"
     >

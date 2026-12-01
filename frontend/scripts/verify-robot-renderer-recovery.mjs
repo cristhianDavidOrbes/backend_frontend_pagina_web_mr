@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { INITIAL_ROBOT_RENDERER, ROBOT_RENDERER_RETRY_DELAYS, robotRendererReducer as reduce } from "../src/lib/robot-renderer-recovery.ts";
+import { needsCanvasCompositingFallback } from "../src/lib/webgl-compositing.ts";
 
 const loading = () => reduce(INITIAL_ROBOT_RENDERER, { type: "initialize", reason: null });
 const fail = (state, reason = "model") => reduce(state, { type: "failed", attempt: state.attempt, reason });
@@ -17,6 +18,16 @@ test("unsupported WebGL and data saving have an explicit fallback", () => {
     assert.equal(state.reason, reason);
     assert.equal(state.failures, 0);
   }
+});
+
+test("Gecko compositing fallback always stays on the SVG, including after navigation", () => {
+  assert.equal(needsCanvasCompositingFallback("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0"), true);
+  assert.equal(needsCanvasCompositingFallback("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0 Safari/537.36"), false);
+  assert.equal(needsCanvasCompositingFallback("Mozilla/5.0 AppleWebKit/605.1.15 FxiOS/148.0 Mobile/15E148 Safari/605.1.15"), false);
+  const state = reduce(INITIAL_ROBOT_RENDERER, { type: "initialize", reason: "compositor" });
+  assert.equal(state.mode, "fallback");
+  assert.equal(state.reason, "compositor");
+  assert.strictEqual(retry(state, true), state);
 });
 
 test("late initialization cannot overwrite a loaded or failed renderer", () => {
