@@ -149,7 +149,7 @@ export default function EstudiantePage() {
                   <span className={`badge ${e === "completado" ? "badge-action" : e === "actual" ? "badge-info" : ""}`}>{etiquetaEstado(e as EstadoNivel)}</span>
                   <strong>{info?.nombre || nivel.concepto}</strong>
                   <p>{r?.completado ? `Mejor puntaje: ${r.puntaje}/${puntajeMaximoNivel(nivel.nivel)} · ${r.intentos} intento${r.intentos === 1 ? "" : "s"}` : e === "bloqueado" ? "Supera el nivel anterior para desbloquearlo." : nivel.enGafas}</p>
-                  {r?.completado ? <Link className="btn btn-secondary btn-sm btn-block" href="/estudiante/reportes" transitionTypes={["nav-forward"]}>Ver qué aprendí</Link> : null}
+                  {r?.completado ? <Link className="btn btn-secondary btn-sm btn-block" href="/estudiante/reportes">Ver qué aprendí</Link> : null}
                 </>
               );
             }}
@@ -170,7 +170,7 @@ export default function EstudiantePage() {
         <Reveal as="section" className="card card-pad">
           <div className="flex items-center justify-between gap-3">
             <h2 className="title-md">Tu tutor dice</h2>
-            <Link className="link text-sm" href="/estudiante/reportes" transitionTypes={["nav-forward"]}>Ver todo</Link>
+            <Link className="link text-sm" href="/estudiante/reportes">Ver todo</Link>
           </div>
           {ultimoReporte ? (
             <div className="mt-4 grid gap-3">
@@ -211,7 +211,7 @@ export default function EstudiantePage() {
         <Reveal as="section" className="card card-pad code-promo" delay={0.1}>
           <h2 className="title-md">Practica en código</h2>
           <p className="muted mt-1 text-sm font-semibold">Retos cortos en Python o Java. Aparte de la ruta en gafas.</p>
-          <Link className="btn btn-secondary btn-sm mt-4" href="/estudiante/codigo" transitionTypes={["nav-forward"]}><Code2 size={16} /> Programar POO</Link>
+          <Link className="btn btn-secondary btn-sm mt-4" href="/estudiante/codigo"><Code2 size={16} /> Programar POO</Link>
         </Reveal>
       </aside>
     </div>

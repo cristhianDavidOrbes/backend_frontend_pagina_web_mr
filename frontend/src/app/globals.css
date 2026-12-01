@@ -676,26 +676,15 @@ select.field-input {
 .live-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: rgb(var(--action)); animation: pulse-dot 2.2s ease-in-out infinite; }
 [data-reveal] { will-change: transform, opacity; }
 
-/* ---------- Transiciones entre páginas (View Transitions) ---------- */
-::view-transition-old(.page-out) { animation: 180ms var(--ease-out) both vt-out; }
-::view-transition-new(.page-in) { animation: 420ms var(--ease-out) 120ms both vt-in; }
-::view-transition-old(.nav-forward) { animation: 200ms ease-in both vt-slide-out-left; }
-::view-transition-new(.nav-forward) { animation: 420ms var(--ease-out) 100ms both vt-slide-in-right; }
-::view-transition-old(.nav-back) { animation: 200ms ease-in both vt-slide-out-right; }
-::view-transition-new(.nav-back) { animation: 420ms var(--ease-out) 100ms both vt-slide-in-left; }
-::view-transition-group(.morph) { animation-duration: 480ms; animation-timing-function: var(--ease-out); }
-::view-transition-image-pair(.morph) { animation-name: vt-blur; }
-@keyframes vt-out { to { opacity: 0; transform: translateY(-8px) scale(.99); filter: blur(4px); } }
-@keyframes vt-in { from { opacity: 0; transform: translateY(18px) scale(.985); filter: blur(6px); } }
-@keyframes vt-slide-out-left { to { opacity: 0; translate: -48px 0; filter: blur(3px); } }
-@keyframes vt-slide-in-right { from { opacity: 0; translate: 48px 0; filter: blur(3px); } }
-@keyframes vt-slide-out-right { to { opacity: 0; translate: 48px 0; filter: blur(3px); } }
-@keyframes vt-slide-in-left { from { opacity: 0; translate: -48px 0; filter: blur(3px); } }
-@keyframes vt-blur { 40% { filter: blur(3px); } }
+/* El contenedor de ruta no añade una caja a las páginas ni a los paneles. */
+.route-entry { display: contents; }
+@media (prefers-reduced-motion: no-preference) {
+  .route-entry > :first-child:not(.route-entry) { animation: route-fade-in 180ms var(--ease-out); }
+}
+@keyframes route-fade-in { from { opacity: .88; } to { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
-  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 
 /* ---------- Robot ---------- */

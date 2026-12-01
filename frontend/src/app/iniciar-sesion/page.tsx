@@ -104,7 +104,7 @@ export default function IniciarSesionPage() {
 
   return (
     <AuthLayout
-      footer={<>¿Primera vez? <Link className="link" href="/registrarse" transitionTypes={["nav-forward"]}>Crea tu cuenta</Link></>}
+      footer={<>¿Primera vez? <Link className="link" href="/registrarse">Crea tu cuenta</Link></>}
       intro="Continúa tu ruta donde la dejaste."
       signal={senal}
       title={<>¡Hola <em>de nuevo!</em></>}

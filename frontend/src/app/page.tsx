@@ -9,7 +9,6 @@ import { ArrowRight, Eye, GraduationCap, Hand, Lightbulb, ShieldCheck, Sparkles,
 
 import { LearningPath } from "@/components/learning-path";
 import { LevelObject } from "@/components/level-object";
-import { Shared } from "@/components/page-transition";
 import { EASE_OUT, Reveal, Stagger, StaggerItem } from "@/components/reveal";
 import type { RobotSignal } from "@/components/robot-stage";
 import { PUNTAJE_MAXIMO_NIVEL } from "@/lib/ruta-mr";
@@ -64,11 +63,11 @@ export default function Home() {
   }
 
   const ctaPrincipal = portal ? (
-    <Link className="btn btn-primary btn-xl" href={portal.href} transitionTypes={["nav-forward"]}>
+    <Link className="btn btn-primary btn-xl" href={portal.href}>
       {portal.label} <ArrowRight className="icon-shift" size={20} />
     </Link>
   ) : (
-    <Link className="btn btn-primary btn-xl" href="/registrarse" transitionTypes={["nav-forward"]}>
+    <Link className="btn btn-primary btn-xl" href="/registrarse">
       Crear cuenta gratis
     </Link>
   );
@@ -77,12 +76,10 @@ export default function Home() {
     <LandingIntro><div className="landing">
       <header className="landing-nav">
         <div className="landing-nav-pill glass">
-          <Shared name="brand">
-            <Link aria-label="AlgoLab, inicio" className="brand" href="/">
-              <BrandMark />
-              <span className="brand-name">AlgoLab</span>
-            </Link>
-          </Shared>
+          <Link aria-label="AlgoLab, inicio" className="brand" href="/">
+            <BrandMark />
+            <span className="brand-name">AlgoLab</span>
+          </Link>
           <nav aria-label="Secciones" className="landing-links">
             <a href="#como">Cómo funciona</a>
             <a href="#ruta">Ruta</a>
@@ -90,11 +87,11 @@ export default function Home() {
           </nav>
           <div className="flex items-center gap-2">
             {portal ? (
-              <Link className="btn btn-primary btn-sm" href={portal.href} transitionTypes={["nav-forward"]}>{portal.label}</Link>
+              <Link className="btn btn-primary btn-sm" href={portal.href}>{portal.label}</Link>
             ) : (
               <>
-                <Link className="btn btn-ghost btn-sm hidden sm:inline-flex" href="/iniciar-sesion" transitionTypes={["nav-forward"]}>Ingresar</Link>
-                <Link className="btn btn-primary btn-sm" href="/registrarse" transitionTypes={["nav-forward"]}>Crear cuenta</Link>
+                <Link className="btn btn-ghost btn-sm hidden sm:inline-flex" href="/iniciar-sesion">Ingresar</Link>
+                <Link className="btn btn-primary btn-sm" href="/registrarse">Crear cuenta</Link>
               </>
             )}
           </div>
@@ -138,7 +135,7 @@ export default function Home() {
             <Reveal className="hero-ctas" delay={0.18}>
               {ctaPrincipal}
               {!portal ? (
-                <Link className="btn btn-secondary btn-xl" href="/iniciar-sesion" transitionTypes={["nav-forward"]}>
+                <Link className="btn btn-secondary btn-xl" href="/iniciar-sesion">
                   Ya tengo cuenta
                 </Link>
               ) : null}
@@ -177,7 +174,7 @@ export default function Home() {
                 {portal ? (
                   <Link className="btn btn-primary btn-sm btn-block" href={portal.href}>Ir a mi ruta</Link>
                 ) : (
-                  <Link className="btn btn-primary btn-sm btn-block" href="/registrarse" transitionTypes={["nav-forward"]}>Crea tu cuenta para empezar</Link>
+                  <Link className="btn btn-primary btn-sm btn-block" href="/registrarse">Crea tu cuenta para empezar</Link>
                 )}
               </>
             )}

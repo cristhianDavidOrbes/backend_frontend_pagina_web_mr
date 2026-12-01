@@ -126,7 +126,7 @@ export default function RegistrarsePage() {
 
   return (
     <AuthLayout
-      footer={<>¿Ya tienes cuenta? <Link className="link" href="/iniciar-sesion" transitionTypes={["nav-forward"]}>Inicia sesión</Link></>}
+      footer={<>¿Ya tienes cuenta? <Link className="link" href="/iniciar-sesion">Inicia sesión</Link></>}
       intro="Solo tres datos. Toma un minuto."
       signal={senal}
       steps={{ current: 1, total: 3 }}
